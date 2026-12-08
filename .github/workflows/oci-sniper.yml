@@ -1,0 +1,74 @@
+name: OCI Always Free Ubuntu Ampere Provisioner
+
+# Hardened GitHub Actions Workflow (Ubuntu + Ampere A1 Only):
+# - Locked to VM.Standard.A1.Flex (2 OCPU/12GB -> fallback 1 OCPU/6GB) & Canonical Ubuntu
+# - Minimal permissions (contents: read, actions: write)
+# - persist-credentials: false on checkout
+# - No pull_request trigger (prevents PR-based secret exposure)
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: oci-ubuntu-ampere-provisioner
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install OCI SDK
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Attempt Ubuntu Ampere instance launch
+        id: provision
+        env:
+          # Required Secrets
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          # Optional Secrets
+          OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+          OCI_SUBNET_OCID: ${{ secrets.OCI_SUBNET_OCID }}
+          OCI_IMAGE_OCID: ${{ secrets.OCI_IMAGE_OCID }}
+          OCI_AVAILABILITY_DOMAIN: ${{ secrets.OCI_AVAILABILITY_DOMAIN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Optional Non-Secret Variables
+          OCI_REGION: ${{ vars.OCI_REGION }}
+          OS_VERSION: ${{ vars.OS_VERSION }}
+          BOOT_VOLUME_GB: ${{ vars.BOOT_VOLUME_GB }}
+          DISPLAY_NAME: ${{ vars.DISPLAY_NAME }}
+          RUN_MINUTES: ${{ vars.RUN_MINUTES }}
+          RETRY_INTERVAL_SECONDS: ${{ vars.RETRY_INTERVAL_SECONDS }}
+        run: python oracle_sniper.py
+
+      - name: Disable workflow after instance creation
+        if: steps.provision.outputs.done == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
