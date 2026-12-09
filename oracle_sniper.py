@@ -1,4 +1,4 @@
-```python
+
 """
 OCI Always Free Ampere A1 Provisioner
 
@@ -979,4 +979,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-```
