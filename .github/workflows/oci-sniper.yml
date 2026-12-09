@@ -1,5 +1,5 @@
 
-name: OCI A1 Sniper
+name: oci-sniper.yml
 
 on:
   workflow_dispatch:
