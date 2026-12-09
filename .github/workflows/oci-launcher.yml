@@ -1,5 +1,5 @@
 
-name: OCI Sniper Launcher
+name: oci-launcher.yml
 
 on:
   schedule:
