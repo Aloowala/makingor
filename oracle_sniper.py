@@ -1,15 +1,17 @@
-
+```python
 """
 OCI Always Free Ampere A1 Provisioner
 
+Features:
 - Shape locked to VM.Standard.A1.Flex
 - Ubuntu 24.04 / 22.04
 - Primary: 2 OCPU / 12 GB
 - Fallback: 1 OCPU / 6 GB
-- Checks every availability domain
-- Retries capacity errors
+- Checks every configured availability domain
+- Retries capacity and quota errors
 - Sends email after successful provisioning
 - Redacts sensitive information from GitHub logs
+- Stops GitHub workflow ONLY when an instance is found or created
 """
 
 import os
@@ -21,6 +23,7 @@ import ssl
 from email.message import EmailMessage
 
 import oci
+
 
 # ---------------------------------------------------------------------------
 # Security and logging
@@ -66,7 +69,11 @@ def redact(value):
 
 
 def log(message):
-    timestamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+    timestamp = time.strftime(
+        "%Y-%m-%d %H:%M:%S UTC",
+        time.gmtime()
+    )
+
     print(f"[{timestamp}] {redact(message)}", flush=True)
 
 
@@ -80,11 +87,14 @@ def fail(message):
 # ---------------------------------------------------------------------------
 
 def env(name, default=None, required=False, secret=False):
+
     value = os.environ.get(name, "").strip()
 
     if not value:
+
         if required:
             fail(f"Missing required environment variable: {name}")
+
         return default
 
     if secret:
@@ -93,17 +103,45 @@ def env(name, default=None, required=False, secret=False):
     return value
 
 
-TENANCY = env("OCI_TENANCY_OCID", required=True, secret=True)
-USER_OCID = env("OCI_USER_OCID", required=True, secret=True)
-FINGERPRINT = env("OCI_FINGERPRINT", required=True, secret=True)
-PRIVATE_KEY = env("OCI_PRIVATE_KEY", required=True, secret=True)
-SSH_PUBLIC_KEY = env("SSH_PUBLIC_KEY", required=True, secret=True)
+TENANCY = env(
+    "OCI_TENANCY_OCID",
+    required=True,
+    secret=True
+)
+
+USER_OCID = env(
+    "OCI_USER_OCID",
+    required=True,
+    secret=True
+)
+
+FINGERPRINT = env(
+    "OCI_FINGERPRINT",
+    required=True,
+    secret=True
+)
+
+PRIVATE_KEY = env(
+    "OCI_PRIVATE_KEY",
+    required=True,
+    secret=True
+)
+
+SSH_PUBLIC_KEY = env(
+    "SSH_PUBLIC_KEY",
+    required=True,
+    secret=True
+)
+
 
 if "PRIVATE KEY" in SSH_PUBLIC_KEY:
     fail("SSH_PUBLIC_KEY must contain a public key, not a private key.")
 
-if not SSH_PUBLIC_KEY.startswith(("ssh-rsa ", "ssh-ed25519 ", "ecdsa-sha2-")):
+if not SSH_PUBLIC_KEY.startswith(
+    ("ssh-rsa ", "ssh-ed25519 ", "ecdsa-sha2-")
+):
     fail("Invalid SSH public key format.")
+
 
 OCI_CONFIG = {
     "user": USER_OCID,
@@ -113,6 +151,7 @@ OCI_CONFIG = {
     "region": env("OCI_REGION", "ap-mumbai-1"),
 }
 
+
 KEY_PASSPHRASE = env(
     "OCI_KEY_PASSPHRASE",
     secret=True
@@ -121,11 +160,22 @@ KEY_PASSPHRASE = env(
 if KEY_PASSPHRASE:
     OCI_CONFIG["pass_phrase"] = KEY_PASSPHRASE
 
-COMPARTMENT = env("OCI_COMPARTMENT_OCID", TENANCY, secret=True)
+
+COMPARTMENT = env(
+    "OCI_COMPARTMENT_OCID",
+    TENANCY,
+    secret=True
+)
 
 SUBNET_OCID = env("OCI_SUBNET_OCID", secret=True)
+
 IMAGE_OCID = env("OCI_IMAGE_OCID", secret=True)
-AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN", secret=True)
+
+AVAILABILITY_DOMAIN = env(
+    "OCI_AVAILABILITY_DOMAIN",
+    secret=True
+)
+
 
 # ---------------------------------------------------------------------------
 # Hard-locked Always Free configuration
@@ -139,46 +189,76 @@ SHAPE_CONFIGS = [
 ]
 
 OS_NAME = "Canonical Ubuntu"
+
 OS_VERSION = env("OS_VERSION", "24.04")
 
 if OS_VERSION not in ("24.04", "22.04"):
     fail("Only Ubuntu 24.04 and 22.04 are allowed.")
 
-BOOT_VOLUME_GB = int(env("BOOT_VOLUME_GB", "100"))
+
+BOOT_VOLUME_GB = int(
+    env("BOOT_VOLUME_GB", "100")
+)
 
 if not 50 <= BOOT_VOLUME_GB <= 200:
     fail("Boot volume must be between 50 and 200 GB.")
 
-DISPLAY_NAME = env("DISPLAY_NAME", "free-arm-server")
+
+DISPLAY_NAME = env(
+    "DISPLAY_NAME",
+    "free-arm-server"
+)
+
 
 RUN_MINUTES = min(
     12.0,
-    max(1.0, float(env("RUN_MINUTES", "10")))
+    max(1.0, float(env("RUN_MINUTES", "8")))
 )
+
 
 RETRY_INTERVAL = max(
     15,
     int(env("RETRY_INTERVAL_SECONDS", "60"))
 )
 
+
 NO_RETRY = oci.retry.NoneRetryStrategy()
+
 
 # ---------------------------------------------------------------------------
 # Email configuration
 # ---------------------------------------------------------------------------
 
-SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(env("SMTP_PORT", "465"))
+SMTP_HOST = env(
+    "SMTP_HOST",
+    "smtp.gmail.com"
+)
 
-SMTP_USER = env("SMTP_USER", secret=True)
-SMTP_PASS = env("SMTP_PASS", secret=True)
-EMAIL_TO = env("EMAIL_TO", SMTP_USER, secret=True)
+SMTP_PORT = int(
+    env("SMTP_PORT", "465")
+)
+
+SMTP_USER = env(
+    "SMTP_USER",
+    secret=True
+)
+
+SMTP_PASS = env(
+    "SMTP_PASS",
+    secret=True
+)
+
+EMAIL_TO = env(
+    "EMAIL_TO",
+    SMTP_USER,
+    secret=True
+)
 
 
 def send_email(subject, body):
 
     if not (SMTP_USER and SMTP_PASS and EMAIL_TO):
-        log("Email is not configured. Skipping notification.")
+        log("Email notification is not configured.")
         return False
 
     message = EmailMessage()
@@ -220,11 +300,16 @@ def send_email(subject, body):
                 server.login(SMTP_USER, SMTP_PASS)
                 server.send_message(message)
 
-        log("Email notification sent.")
+        log("Success notification email sent.")
+
         return True
 
     except Exception as exc:
-        log(f"Email notification failed: {type(exc).__name__}")
+
+        log(
+            f"Email notification failed: {type(exc).__name__}"
+        )
+
         return False
 
 
@@ -238,23 +323,53 @@ def set_github_output(name, value):
 
     if output_file:
 
-        with open(output_file, "a", encoding="utf-8") as file:
+        with open(
+            output_file,
+            "a",
+            encoding="utf-8"
+        ) as file:
+
             file.write(f"{name}={value}\n")
 
 
+def mark_success():
+
+    # This is the ONLY function that marks the workflow complete.
+    set_github_output("done", "true")
+
+
 # ---------------------------------------------------------------------------
-# OCI helpers
+# OCI error helpers
 # ---------------------------------------------------------------------------
 
 def is_capacity_error(error):
 
-    message = f"{error.code} {error.message}".lower()
+    message = (
+        f"{error.code} {error.message}"
+    ).lower()
 
     return (
         "capacity" in message
         or "out of host capacity" in message
     )
 
+
+def is_limit_error(error):
+
+    message = (
+        f"{error.code} {error.message}"
+    ).lower()
+
+    return (
+        error.code == "LimitExceeded"
+        or "limit exceeded" in message
+        or "service limit" in message
+    )
+
+
+# ---------------------------------------------------------------------------
+# Existing instance detection
+# ---------------------------------------------------------------------------
 
 def find_existing_instance(compute):
 
@@ -272,10 +387,15 @@ def find_existing_instance(compute):
         ):
 
             register_secret(instance.id)
+
             return instance
 
     return None
 
+
+# ---------------------------------------------------------------------------
+# Availability domains
+# ---------------------------------------------------------------------------
 
 def pick_availability_domains(identity):
 
@@ -294,12 +414,19 @@ def pick_availability_domains(identity):
     for domain in domains:
 
         register_secret(domain.name)
+
         result.append(domain.name)
 
-    log(f"Found {len(result)} availability domains.")
+    log(
+        f"Found {len(result)} availability domains."
+    )
 
     return result
 
+
+# ---------------------------------------------------------------------------
+# Network helpers
+# ---------------------------------------------------------------------------
 
 def has_internet_route(network, route_table_id):
 
@@ -310,6 +437,7 @@ def has_internet_route(network, route_table_id):
         ).data.route_rules or []
 
     except oci.exceptions.ServiceError:
+
         return False
 
     return any(
@@ -340,7 +468,10 @@ def pick_subnet(network):
 
     usable = [
         subnet for subnet in public_subnets
-        if has_internet_route(network, subnet.route_table_id)
+        if has_internet_route(
+            network,
+            subnet.route_table_id
+        )
     ]
 
     if not usable:
@@ -352,25 +483,43 @@ def pick_subnet(network):
 
     register_secret(usable[0].id)
 
-    log(f"Found {len(usable)} usable public subnet(s).")
+    log(
+        f"Found {len(usable)} usable public subnet(s)."
+    )
 
     return usable[0].id
 
+
+# ---------------------------------------------------------------------------
+# Ubuntu ARM64 image selection
+# ---------------------------------------------------------------------------
 
 def pick_image(compute):
 
     if IMAGE_OCID:
 
-        image = compute.get_image(IMAGE_OCID).data
+        image = compute.get_image(
+            IMAGE_OCID
+        ).data
 
-        if "ubuntu" not in (image.operating_system or "").lower():
+        if "ubuntu" not in (
+            image.operating_system or ""
+        ).lower():
+
             fail("The selected image is not Ubuntu.")
 
         if (
-            "aarch64" not in (image.display_name or "").lower()
-            and "arm" not in (image.display_name or "").lower()
+            "aarch64" not in (
+                image.display_name or ""
+            ).lower()
+            and "arm" not in (
+                image.display_name or ""
+            ).lower()
         ):
-            fail("The selected image does not appear to be ARM64.")
+
+            fail(
+                "The selected image does not appear to be ARM64."
+            )
 
         return image.id
 
@@ -386,18 +535,30 @@ def pick_image(compute):
     arm_images = [
         image for image in images
         if (
-            "aarch64" in (image.display_name or "").lower()
-            or "arm" in (image.display_name or "").lower()
+            "aarch64" in (
+                image.display_name or ""
+            ).lower()
+            or "arm" in (
+                image.display_name or ""
+            ).lower()
         )
-        and "gpu" not in (image.display_name or "").lower()
+        and "gpu" not in (
+            image.display_name or ""
+        ).lower()
     ]
 
     preferred = [
         image for image in arm_images
-        if "minimal" not in image.display_name.lower()
+        if "minimal" not in (
+            image.display_name or ""
+        ).lower()
     ]
 
-    chosen = (preferred or arm_images or [None])[0]
+    chosen = (
+        preferred
+        or arm_images
+        or [None]
+    )[0]
 
     if chosen is None:
         fail("No suitable Ubuntu ARM64 image found.")
@@ -406,6 +567,10 @@ def pick_image(compute):
 
     return chosen.id
 
+
+# ---------------------------------------------------------------------------
+# Public IP detection
+# ---------------------------------------------------------------------------
 
 def public_ip_of(compute, network, instance_id):
 
@@ -423,19 +588,31 @@ def public_ip_of(compute, network, instance_id):
             ).data
 
             if vnic.public_ip:
+
                 register_secret(vnic.public_ip)
+
                 return vnic.public_ip
 
     return None
 
 
-def wait_until_running(compute, instance_id, timeout=600):
+# ---------------------------------------------------------------------------
+# Wait for instance state
+# ---------------------------------------------------------------------------
+
+def wait_until_running(
+    compute,
+    instance_id,
+    timeout=600
+):
 
     deadline = time.time() + timeout
 
     while time.time() < deadline:
 
-        instance = compute.get_instance(instance_id).data
+        instance = compute.get_instance(
+            instance_id
+        ).data
 
         state = instance.lifecycle_state
 
@@ -444,11 +621,14 @@ def wait_until_running(compute, instance_id, timeout=600):
             "TERMINATED",
             "TERMINATING"
         ):
+
             return state
 
         time.sleep(10)
 
-    return compute.get_instance(instance_id).data.lifecycle_state
+    return compute.get_instance(
+        instance_id
+    ).data.lifecycle_state
 
 
 # ---------------------------------------------------------------------------
@@ -506,28 +686,40 @@ def launch_instance(
 
 def run():
 
-    identity = oci.identity.IdentityClient(OCI_CONFIG)
+    identity = oci.identity.IdentityClient(
+        OCI_CONFIG
+    )
 
-    compute = oci.core.ComputeClient(OCI_CONFIG)
+    compute = oci.core.ComputeClient(
+        OCI_CONFIG
+    )
 
-    network = oci.core.VirtualNetworkClient(OCI_CONFIG)
+    network = oci.core.VirtualNetworkClient(
+        OCI_CONFIG
+    )
 
-    # Check for an existing instance
+    # Check whether the requested server already exists.
 
     existing = find_existing_instance(compute)
 
     if existing:
 
-        log("An existing instance was found. Provisioning stopped.")
+        log(
+            "Existing requested instance found. "
+            f"Current state: {existing.lifecycle_state}"
+        )
 
-        set_github_output("done", "true")
+        mark_success()
+
         return
 
-    # Discover availability domains
+    # Discover availability domains.
 
-    domains = pick_availability_domains(identity)
+    domains = pick_availability_domains(
+        identity
+    )
 
-    # Find network and Ubuntu image
+    # Find network and Ubuntu image.
 
     subnet_id = pick_subnet(network)
 
@@ -543,7 +735,9 @@ def run():
 
     attempt = 0
 
-    total_combinations = len(domains) * len(SHAPE_CONFIGS)
+    total_combinations = (
+        len(domains) * len(SHAPE_CONFIGS)
+    )
 
     while time.time() < deadline:
 
@@ -553,14 +747,20 @@ def run():
 
         rate_limited = False
 
-        for ad_index, ad in enumerate(domains, start=1):
+        for ad_index, ad in enumerate(
+            domains,
+            start=1
+        ):
 
             for ocpus, memory in SHAPE_CONFIGS:
 
                 if time.time() >= deadline:
                     break
 
-                size = f"{ocpus:g} OCPU / {memory:g} GB"
+                size = (
+                    f"{ocpus:g} OCPU / "
+                    f"{memory:g} GB"
+                )
 
                 log(
                     f"Attempt {attempt}: "
@@ -580,46 +780,60 @@ def run():
 
                 except oci.exceptions.ServiceError as error:
 
+                    # Capacity unavailable: retry later.
+
                     if is_capacity_error(error):
 
                         log(
                             f"AD {ad_index}, {size}: "
-                            "Oracle capacity unavailable."
+                            "Oracle capacity unavailable. "
+                            "Will retry."
                         )
 
                         continue
 
+                    # API rate limit: back off.
+
                     if error.status == 429:
 
-                        log("OCI rate limit reached. Backing off.")
+                        log(
+                            "OCI rate limit reached. "
+                            "Will retry after backoff."
+                        )
 
                         rate_limited = True
+
                         break
 
-                    if (
-                        error.code == "LimitExceeded"
-                        or "limit" in (error.message or "").lower()
-                    ):
+                    # Quota/service limit: NEVER mark success.
+
+                    if is_limit_error(error):
 
                         limit_hits += 1
 
                         log(
                             f"AD {ad_index}, {size}: "
-                            "Service limit exceeded."
+                            "Service limit exceeded. "
+                            "Will retry in a future run."
                         )
 
                         continue
 
+                    # Other errors are genuine configuration/API
+                    # failures. Log and fail visibly.
+
                     raise
 
-                # Instance successfully accepted
+                # OCI accepted the launch request.
 
                 register_secret(instance.id)
 
                 log(
-                    f"Launch accepted in AD {ad_index}. "
+                    f"Launch request accepted in AD {ad_index}. "
                     f"Configuration: {size}"
                 )
+
+                # Wait for the instance lifecycle state.
 
                 state = wait_until_running(
                     compute,
@@ -627,10 +841,20 @@ def run():
                     timeout=600
                 )
 
-                if state in ("TERMINATED", "TERMINATING"):
+                if state in (
+                    "TERMINATED",
+                    "TERMINATING"
+                ):
 
-                    log("Instance terminated. Continuing retries.")
+                    log(
+                        "The new instance terminated. "
+                        "It was not counted as success. "
+                        "Continuing retries."
+                    )
+
                     continue
+
+                # The instance exists and has not terminated.
 
                 ip = public_ip_of(
                     compute,
@@ -638,15 +862,19 @@ def run():
                     instance.id
                 )
 
-                ip_text = ip or "Pending - check OCI Console"
+                ip_text = (
+                    ip
+                    or "Pending - check OCI Console"
+                )
 
                 log(
-                    f"Instance provisioning accepted. "
+                    "Requested instance successfully obtained. "
                     f"Current state: {state}"
                 )
 
                 email_body = (
-                    "Your Oracle Cloud Ampere instance has been created.\n\n"
+                    "Your Oracle Cloud Ampere instance "
+                    "has been created.\n\n"
                     f"Name: {DISPLAY_NAME}\n"
                     f"Shape: {SHAPE}\n"
                     f"Configuration: {size}\n"
@@ -654,9 +882,9 @@ def run():
                     f"State: {state}\n"
                     f"Public IP: {ip_text}\n"
                     f"OCID: {instance.id}\n\n"
-                    f"SSH command:\n"
+                    "SSH command:\n"
                     f"ssh -i <your-private-key> ubuntu@{ip_text}\n\n"
-                    "The GitHub workflow will disable itself."
+                    "The GitHub workflow will now disable itself."
                 )
 
                 send_email(
@@ -664,38 +892,47 @@ def run():
                     email_body
                 )
 
-                set_github_output("done", "true")
+                # ONLY actual instance acquisition reaches here.
+
+                mark_success()
 
                 return
 
             if rate_limited:
                 break
 
-        # All configurations hit service limits
+        # All configurations returned quota errors.
+        # This is NOT success. Continue retrying.
 
         if limit_hits == total_combinations:
 
-            log("All configurations returned service limit errors.")
-
-            send_email(
-                "OCI Sniper: Service Limit Exceeded",
-                "All attempted A1 configurations returned service "
-                "limit errors. Please check your OCI quotas."
+            log(
+                "All configurations returned service limit errors. "
+                "The workflow will continue retrying."
             )
 
-            set_github_output("done", "true")
-            return
+        # End this GitHub run before the next scheduled run.
 
         if time.time() + RETRY_INTERVAL >= deadline:
             break
 
-        log(f"Waiting {RETRY_INTERVAL} seconds before next attempt.")
+        wait_seconds = (
+            RETRY_INTERVAL * 3
+            if rate_limited
+            else RETRY_INTERVAL
+        )
 
-        time.sleep(RETRY_INTERVAL * 3 if rate_limited else RETRY_INTERVAL)
+        log(
+            f"Waiting {wait_seconds} seconds "
+            "before the next retry."
+        )
+
+        time.sleep(wait_seconds)
 
     log(
         f"No instance obtained after {attempt} attempt(s). "
-        "The next scheduled workflow will retry."
+        "This run is ending. The next scheduled workflow "
+        "will retry automatically."
     )
 
 
@@ -726,7 +963,7 @@ def main():
             f"{hint}"
         )
 
-    except oci.exceptions.InvalidConfig as error:
+    except oci.exceptions.InvalidConfig:
 
         fail(
             "Invalid OCI configuration. "
@@ -742,3 +979,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+```
