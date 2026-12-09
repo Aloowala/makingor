@@ -66,4 +66,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "$GITHUB_REPOSITORY"
-```
