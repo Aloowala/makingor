@@ -1,10 +1,9 @@
-
+```yaml
 name: OCI A1 Sniper
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
-
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,45 +17,25 @@ concurrency:
 jobs:
   snipe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
-      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      # 2. Setup Conda
-      - name: Setup Conda
-        uses: conda-incubator/setup-miniconda@v3
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          auto-update-conda: true
-          auto-activate-base: false
+          python-version: "3.12"
+          cache: pip
 
-      # 3. Create Python Environment
-      - name: Create Conda Environment
-        shell: bash -el {0}
-        run: |
-          conda create -y -n sniper python=3.12 pip
-
-      # 4. Install dependencies
       - name: Install Requirements
-        shell: bash -el {0}
-        run: |
-          conda run -n sniper pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      # 5. Verify installation
-      - name: Verify OCI SDK
-        shell: bash -el {0}
-        run: |
-          conda run -n sniper python --version
-          conda run -n sniper pip show oci
-
-      # 6. Execute OCI Sniper
       - name: Run Oracle A1 Sniper
         id: snipe
-        shell: bash -el {0}
         env:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -76,18 +55,16 @@ jobs:
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
 
           OCI_REGION: ap-mumbai-1
-          RUN_MINUTES: '10'
-          RETRY_INTERVAL_SECONDS: '60'
-          BOOT_VOLUME_GB: '100'
+          RUN_MINUTES: "8"
+          RETRY_INTERVAL_SECONDS: "60"
+          BOOT_VOLUME_GB: "100"
           DISPLAY_NAME: free-arm-server
 
-        run: |
-          conda run -n sniper python oracle_sniper.py
+        run: python oracle_sniper.py
 
-      # 7. Disable workflow after success
-      - name: Disable Workflow After Success
+      - name: Stop Workflow After Server Is Found
         if: steps.snipe.outputs.done == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh workflow disable oci-sniper.yml --repo "$GITHUB_REPOSITORY"
+        run: gh workflow disable oci-sniper.yml --repo "$GITHUB_REPOSITORY"
+```
