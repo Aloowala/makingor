@@ -4,6 +4,7 @@ name: OCI A1 Sniper
 on:
   schedule:
     - cron: '*/15 * * * *'
+
   workflow_dispatch:
 
 permissions:
@@ -17,37 +18,43 @@ concurrency:
 jobs:
   snipe:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 20
 
     steps:
+      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      # 2. Setup Conda
       - name: Setup Conda
         uses: conda-incubator/setup-miniconda@v3
         with:
           auto-update-conda: true
           auto-activate-base: false
 
-      - name: Create Python Environment
+      # 3. Create Python Environment
+      - name: Create Conda Environment
         shell: bash -el {0}
         run: |
           conda create -y -n sniper python=3.12 pip
 
-      - name: Install Dependencies
+      # 4. Install dependencies
+      - name: Install Requirements
         shell: bash -el {0}
         run: |
           conda run -n sniper pip install -r requirements.txt
 
-      - name: Verify Setup
+      # 5. Verify installation
+      - name: Verify OCI SDK
         shell: bash -el {0}
         run: |
           conda run -n sniper python --version
           conda run -n sniper pip show oci
 
-      - name: Run OCI A1 Sniper
+      # 6. Execute OCI Sniper
+      - name: Run Oracle A1 Sniper
         id: snipe
         shell: bash -el {0}
         env:
@@ -72,12 +79,13 @@ jobs:
           RUN_MINUTES: '10'
           RETRY_INTERVAL_SECONDS: '60'
           BOOT_VOLUME_GB: '100'
-          DISPLAY_NAME: ubuntu-ampere-free
+          DISPLAY_NAME: free-arm-server
 
         run: |
           conda run -n sniper python oracle_sniper.py
 
-      - name: Disable Workflow After Successful Provisioning
+      # 7. Disable workflow after success
+      - name: Disable Workflow After Success
         if: steps.snipe.outputs.done == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
