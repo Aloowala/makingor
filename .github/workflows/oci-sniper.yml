@@ -1,8 +1,7 @@
+
 name: OCI A1 Sniper
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions:
